@@ -1,0 +1,4 @@
+# secrets and build output - never commit
+.env
+app/target/
+*.log

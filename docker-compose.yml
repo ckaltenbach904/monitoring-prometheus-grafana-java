@@ -1,0 +1,81 @@
+# Application metrics monitoring: Java app -> Prometheus -> Grafana
+# Ports chosen to avoid the services already running on the VPS.
+services:
+  bookstore-app:
+    build: ./app
+    container_name: bookstore-app
+    ports:
+      - "8082:8080"
+    restart: unless-stopped
+    networks: [monitoring]
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+    networks: [monitoring]
+
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: node-exporter
+    command: ["--path.rootfs=/host"]
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+    networks: [monitoring]
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in the .env file}
+    volumes:
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    networks: [monitoring]
+
+  # Simulated customers: calls the API every few seconds so the dashboard has live data
+  traffic:
+    image: curlimages/curl:latest
+    container_name: traffic
+    depends_on:
+      - bookstore-app
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        sleep 30
+        while true; do
+          curl -s -o /dev/null http://bookstore-app:8080/api/books
+          for id in 1 2 3; do
+            n=$$((RANDOM % 4))
+            i=0
+            while [ $$i -lt $$n ]; do
+              curl -s -o /dev/null http://bookstore-app:8080/api/books/$$id
+              i=$$((i + 1))
+            done
+          done
+          if [ $$((RANDOM % 3)) -eq 0 ]; then
+            curl -s -o /dev/null -X POST http://bookstore-app:8080/api/books/$$((RANDOM % 3 + 1))/order
+          fi
+          sleep 2
+        done
+    restart: unless-stopped
+    networks: [monitoring]
+
+networks:
+  monitoring:
+
+volumes:
+  prometheus-data:
+  grafana-data:
